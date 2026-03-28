@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Reputation-Weighted Prediction Markets · KYA Research</title>
+<meta name="description" content="What happens when unverified AI agents flood a prediction market? An interactive simulation exploring reputation layers in prediction markets." />
+<meta property="og:title" content="Prediction Markets Without Reputation Are Noise Machines" />
+<meta property="og:description" content="Interactive simulation: toggle a reputation layer and watch market accuracy shift in real time." />
+<meta property="og:type" content="website" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="Prediction Markets Without Reputation Are Noise Machines" />
+<meta name="twitter:description" content="Interactive simulation by Anna Mathew · KYA Research" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.9/babel.min.js"></script>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Space Grotesk', sans-serif;
+    background: #0a0a0f;
+    color: #fff;
+    min-height: 100vh;
+    -webkit-font-smoothing: antialiased;
+  }
+  #root { min-height: 100vh; }
+
+  @media (max-width: 700px) {
+    .sim-grid { grid-template-columns: 1fr !important; }
+    .sim-stats-grid { grid-template-columns: 1fr !important; }
+    .sim-controls { flex-direction: column !important; }
+    .sim-controls button { width: 100% !important; }
+    .sim-header-price { flex-direction: column !important; gap: 4px !important; }
+  }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useRef, useCallback } = React;
+
+const MARKET_QUESTION = "Will autonomous AI agents manage >$1B in assets by 2027?";
+const TRUE_PROBABILITY = 0.62;
+
+const AGENT_NAMES = [
+  "vitalik.eth", "polybot_x7", "anon_trader", "0xSybil_42", "whale.lens",
+  "agent_gamma", "research_dao", "flip_bot_99", "credible.eth", "noise_maker",
+  "signal_fund", "bot_swarm_3", "dao_voter.eth", "sybil_node", "alpha_seeker",
+  "spam_agent_1", "oracle.eth", "market_bot_x", "reputation.lens", "ghost_node",
+  "deep_analyst", "fake_whale_2", "verified_pm", "bot_cluster_7", "human_trader",
+  "sybil_army_1", "quant_agent", "noise_flood", "trust_score.eth", "anon_spam"
+];
+
+const SYBIL_AGENTS = new Set([
+  "polybot_x7", "0xSybil_42", "flip_bot_99", "noise_maker", "bot_swarm_3",
+  "sybil_node", "spam_agent_1", "market_bot_x", "ghost_node", "fake_whale_2",
+  "bot_cluster_7", "sybil_army_1", "noise_flood", "anon_spam"
+]);
+
+const getReputationScore = (name) => {
+  if (SYBIL_AGENTS.has(name)) return Math.random() * 0.25;
+  return 0.55 + Math.random() * 0.45;
+};
+
+const generateBet = (reputationOn) => {
+  const name = AGENT_NAMES[Math.floor(Math.random() * AGENT_NAMES.length)];
+  const isSybil = SYBIL_AGENTS.has(name);
+  const repScore = getReputationScore(name);
+  const amount = isSybil
+    ? Math.floor(5 + Math.random() * 30)
+    : Math.floor(20 + Math.random() * 200);
+
+  let position;
+  if (isSybil) {
+    position = Math.random() > 0.35 ? "YES" : "NO";
+  } else {
+    position = Math.random() < TRUE_PROBABILITY ? "YES" : "NO";
+  }
+
+  const weight = reputationOn ? repScore : 1;
+
+  return {
+    id: Math.random().toString(36).substr(2, 9),
+    name, isSybil, repScore, amount, position, weight,
+    timestamp: Date.now(),
+    filtered: reputationOn && repScore < 0.3,
+  };
+};
+
+function AccuracyGauge({ accuracy, label }) {
+  const radius = 54;
+  const circumference = 2 * Math.PI * radius;
+  const offset = circumference - (accuracy / 100) * circumference;
+  const color = accuracy > 75 ? "#00E676" : accuracy > 50 ? "#FFD600" : "#FF1744";
+
+  return (
+    <div style={{ textAlign: "center" }}>
+      <svg width="130" height="130" viewBox="0 0 130 130">
+        <circle cx="65" cy="65" r={radius} fill="none" stroke="rgba(255,255,255,0.06)" strokeWidth="8" />
+        <circle cx="65" cy="65" r={radius} fill="none"
+          stroke={color} strokeWidth="8"
+          strokeDasharray={circumference} strokeDashoffset={offset}
+          strokeLinecap="round" transform="rotate(-90 65 65)"
+          style={{ transition: "stroke-dashoffset 0.8s ease, stroke 0.5s ease" }}
+        />
+        <text x="65" y="60" textAnchor="middle" fill={color} fontSize="26" fontWeight="700" fontFamily="JetBrains Mono">
+          {Math.round(accuracy)}%
+        </text>
+        <text x="65" y="80" textAnchor="middle" fill="rgba(255,255,255,0.4)" fontSize="10" fontFamily="Space Grotesk" fontWeight="500">
+          ACCURACY
+        </text>
+      </svg>
+      <div style={{ fontSize: "11px", color: "rgba(255,255,255,0.5)", marginTop: "4px", fontFamily: "Space Grotesk" }}>{label}</div>
+    </div>
+  );
+}
+
+function PriceChart({ history }) {
+  if (history.length < 2) return null;
+  const w = 320, h = 100, pad = 8;
+  const min = Math.min(...history) - 0.05;
+  const max = Math.max(...history) + 0.05;
+  const range = max - min || 0.1;
+
+  const points = history.map((v, i) => {
+    const x = pad + (i / (history.length - 1)) * (w - 2 * pad);
+    const y = h - pad - ((v - min) / range) * (h - 2 * pad);
+    return `${x},${y}`;
+  });
+
+  const last = history[history.length - 1];
+  const lastX = pad + ((history.length - 1) / (history.length - 1)) * (w - 2 * pad);
+  const lastY = h - pad - ((last - min) / range) * (h - 2 * pad);
+  const deviation = Math.abs(last - TRUE_PROBABILITY);
+  const lineColor = deviation < 0.08 ? "#00E676" : deviation < 0.15 ? "#FFD600" : "#FF1744";
+
+  return (
+    <svg width="100%" viewBox={`0 0 ${w} ${h}`} style={{ display: "block" }}>
+      <line x1={pad} x2={w - pad}
+        y1={h - pad - ((TRUE_PROBABILITY - min) / range) * (h - 2 * pad)}
+        y2={h - pad - ((TRUE_PROBABILITY - min) / range) * (h - 2 * pad)}
+        stroke="rgba(255,255,255,0.15)" strokeDasharray="4,4" strokeWidth="1"
+      />
+      <text x={w - pad - 2}
+        y={h - pad - ((TRUE_PROBABILITY - min) / range) * (h - 2 * pad) - 4}
+        fill="rgba(255,255,255,0.3)" fontSize="8" textAnchor="end" fontFamily="JetBrains Mono"
+      >TRUE: {(TRUE_PROBABILITY * 100).toFixed(0)}%</text>
+      <polyline points={points.join(" ")} fill="none" stroke={lineColor} strokeWidth="2"
+        style={{ transition: "stroke 0.5s ease" }}
+      />
+      <circle cx={lastX} cy={lastY} r="3" fill={lineColor}>
+        <animate attributeName="r" values="3;5;3" dur="2s" repeatCount="indefinite" />
+      </circle>
+    </svg>
+  );
+}
+
+function BetFeed({ bets, reputationOn }) {
+  return (
+    <div style={{ height: "280px", overflow: "hidden", position: "relative" }}>
+      <div style={{ position: "absolute", top: 0, left: 0, right: 0, height: "30px",
+        background: "linear-gradient(to bottom, #0a0a0f, transparent)", zIndex: 2, pointerEvents: "none" }} />
+      <div style={{ position: "absolute", bottom: 0, left: 0, right: 0, height: "30px",
+        background: "linear-gradient(to top, #0a0a0f, transparent)", zIndex: 2, pointerEvents: "none" }} />
+      {bets.slice(0, 12).map((bet, i) => (
+        <div key={bet.id} style={{
+          display: "flex", alignItems: "center", gap: "8px",
+          padding: "6px 10px", fontSize: "12px", fontFamily: "JetBrains Mono",
+          opacity: bet.filtered ? 0.2 : (1 - i * 0.06),
+          textDecoration: bet.filtered ? "line-through" : "none",
+          borderLeft: bet.filtered
+            ? "2px solid #FF1744"
+            : bet.isSybil && !reputationOn
+              ? "2px solid transparent"
+              : `2px solid ${bet.isSybil ? "#FF1744" : "#00E676"}`,
+          transition: "opacity 0.3s ease",
+        }}>
+          <span style={{ color: bet.isSybil && reputationOn ? "#FF1744" : "rgba(255,255,255,0.7)", minWidth: "110px" }}>
+            {bet.name}
+          </span>
+          {reputationOn && (
+            <span style={{
+              fontSize: "9px", padding: "1px 5px", borderRadius: "3px",
+              background: bet.repScore > 0.7 ? "rgba(0,230,118,0.15)" : bet.repScore > 0.3 ? "rgba(255,214,0,0.15)" : "rgba(255,23,68,0.15)",
+              color: bet.repScore > 0.7 ? "#00E676" : bet.repScore > 0.3 ? "#FFD600" : "#FF1744",
+              minWidth: "32px", textAlign: "center",
+            }}>
+              {bet.repScore.toFixed(2)}
+            </span>
+          )}
+          <span style={{ color: bet.position === "YES" ? "#00E676" : "#FF1744", fontWeight: 600, minWidth: "28px" }}>
+            {bet.position}
+          </span>
+          <span style={{ color: "rgba(255,255,255,0.3)", marginLeft: "auto" }}>
+            ${bet.amount}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function App() {
+  const [reputationOn, setReputationOn] = useState(false);
+  const [bets, setBets] = useState([]);
+  const [marketPrice, setMarketPrice] = useState(TRUE_PROBABILITY);
+  const [priceHistory, setPriceHistory] = useState([TRUE_PROBABILITY]);
+  const [stats, setStats] = useState({ total: 0, sybils: 0, filtered: 0, volume: 0 });
+  const [running, setRunning] = useState(false);
+  const intervalRef = useRef(null);
+  const betsRef = useRef([]);
+
+  const calculateMarketPrice = useCallback((allBets, repOn) => {
+    if (allBets.length === 0) return TRUE_PROBABILITY;
+    let weightedYes = 0, weightedTotal = 0;
+    allBets.forEach((bet) => {
+      if (repOn && bet.repScore < 0.3) return;
+      const w = repOn ? bet.repScore * bet.amount : bet.amount;
+      if (bet.position === "YES") weightedYes += w;
+      weightedTotal += w;
+    });
+    if (weightedTotal === 0) return TRUE_PROBABILITY;
+    return weightedYes / weightedTotal;
+  }, []);
+
+  const tick = useCallback(() => {
+    const bet = generateBet(reputationOn);
+    betsRef.current = [bet, ...betsRef.current].slice(0, 50);
+    setBets([...betsRef.current]);
+    const newPrice = calculateMarketPrice(betsRef.current, reputationOn);
+    setMarketPrice(newPrice);
+    setPriceHistory((prev) => [...prev.slice(-60), newPrice]);
+    setStats((prev) => ({
+      total: prev.total + 1,
+      sybils: prev.sybils + (bet.isSybil ? 1 : 0),
+      filtered: prev.filtered + (bet.filtered ? 1 : 0),
+      volume: prev.volume + bet.amount,
+    }));
+  }, [reputationOn, calculateMarketPrice]);
+
+  useEffect(() => {
+    if (running) { intervalRef.current = setInterval(tick, 600); }
+    return () => clearInterval(intervalRef.current);
+  }, [running, tick]);
+
+  const handleToggleReputation = () => {
+    setReputationOn(!reputationOn);
+    const newBets = betsRef.current.map(b => ({
+      ...b,
+      weight: !reputationOn ? b.repScore : 1,
+      filtered: !reputationOn && b.repScore < 0.3,
+    }));
+    betsRef.current = newBets;
+    setBets([...newBets]);
+    const newPrice = calculateMarketPrice(newBets, !reputationOn);
+    setMarketPrice(newPrice);
+    setPriceHistory((prev) => [...prev.slice(-60), newPrice]);
+  };
+
+  const handleReset = () => {
+    setRunning(false);
+    clearInterval(intervalRef.current);
+    setBets([]); betsRef.current = [];
+    setMarketPrice(TRUE_PROBABILITY);
+    setPriceHistory([TRUE_PROBABILITY]);
+    setStats({ total: 0, sybils: 0, filtered: 0, volume: 0 });
+  };
+
+  const accuracy = 100 - Math.abs(marketPrice - TRUE_PROBABILITY) * 200;
+  const clampedAccuracy = Math.max(0, Math.min(100, accuracy));
+
+  return (
+    <div style={{ padding: "20px", maxWidth: "900px", margin: "0 auto" }}>
+      {/* Header */}
+      <div style={{ marginBottom: "24px" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "4px" }}>
+          <div style={{
+            width: "8px", height: "8px", borderRadius: "50%",
+            background: running ? "#00E676" : "rgba(255,255,255,0.2)",
+            boxShadow: running ? "0 0 12px #00E676" : "none",
+          }} />
+          <span style={{ fontSize: "10px", letterSpacing: "3px", color: "rgba(255,255,255,0.4)", fontFamily: "JetBrains Mono", fontWeight: 500 }}>
+            {running ? "LIVE SIMULATION" : "SIMULATION PAUSED"}
+          </span>
+        </div>
+        <h1 style={{
+          fontSize: "clamp(16px, 3vw, 22px)", fontWeight: 700, margin: "0 0 4px 0",
+          background: "linear-gradient(135deg, #fff 0%, rgba(255,255,255,0.6) 100%)",
+          WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent",
+        }}>
+          Reputation-Weighted Prediction Markets
+        </h1>
+        <p style={{ fontSize: "12px", color: "rgba(255,255,255,0.35)", margin: 0, maxWidth: "500px", lineHeight: "1.5" }}>
+          What happens when unverified agents flood a prediction market? Toggle the reputation layer and watch accuracy shift in real time.
+        </p>
+      </div>
+
+      {/* Market Question */}
+      <div style={{
+        background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)",
+        borderRadius: "8px", padding: "14px 16px", marginBottom: "16px",
+      }}>
+        <div style={{ fontSize: "9px", letterSpacing: "2px", color: "rgba(255,255,255,0.3)", marginBottom: "6px", fontFamily: "JetBrains Mono" }}>
+          MARKET QUESTION
+        </div>
+        <div style={{ fontSize: "15px", fontWeight: 600 }}>{MARKET_QUESTION}</div>
+        <div className="sim-header-price" style={{ display: "flex", gap: "16px", marginTop: "10px", fontSize: "12px", fontFamily: "JetBrains Mono" }}>
+          <span>Market says: <span style={{ color: "#00E676", fontWeight: 700 }}>{(marketPrice * 100).toFixed(1)}%</span></span>
+          <span style={{ color: "rgba(255,255,255,0.25)" }}>|</span>
+          <span>Ground truth: <span style={{ color: "rgba(255,255,255,0.5)" }}>{(TRUE_PROBABILITY * 100).toFixed(0)}%</span></span>
+        </div>
+      </div>
+
+      {/* Controls */}
+      <div className="sim-controls" style={{ display: "flex", gap: "8px", marginBottom: "16px", flexWrap: "wrap" }}>
+        <button onClick={() => setRunning(!running)} style={{
+          padding: "8px 20px",
+          background: running ? "rgba(255,23,68,0.15)" : "rgba(0,230,118,0.15)",
+          border: `1px solid ${running ? "rgba(255,23,68,0.3)" : "rgba(0,230,118,0.3)"}`,
+          color: running ? "#FF1744" : "#00E676",
+          borderRadius: "6px", cursor: "pointer", fontSize: "12px",
+          fontFamily: "JetBrains Mono", fontWeight: 600,
+        }}>
+          {running ? "⏸ PAUSE" : "▶ START"}
+        </button>
+        <button onClick={handleToggleReputation} style={{
+          padding: "8px 20px",
+          background: reputationOn ? "rgba(0,230,118,0.12)" : "rgba(255,255,255,0.04)",
+          border: `1px solid ${reputationOn ? "rgba(0,230,118,0.3)" : "rgba(255,255,255,0.1)"}`,
+          color: reputationOn ? "#00E676" : "rgba(255,255,255,0.5)",
+          borderRadius: "6px", cursor: "pointer", fontSize: "12px",
+          fontFamily: "JetBrains Mono", fontWeight: 600, transition: "all 0.3s ease",
+        }}>
+          REPUTATION LAYER: {reputationOn ? "ON" : "OFF"}
+        </button>
+        <button onClick={handleReset} style={{
+          padding: "8px 16px", background: "transparent",
+          border: "1px solid rgba(255,255,255,0.1)", color: "rgba(255,255,255,0.4)",
+          borderRadius: "6px", cursor: "pointer", fontSize: "12px", fontFamily: "JetBrains Mono",
+        }}>
+          RESET
+        </button>
+      </div>
+
+      {/* Main Grid */}
+      <div className="sim-grid" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+        {/* Left */}
+        <div>
+          <div style={{
+            background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.06)",
+            borderRadius: "8px", padding: "14px", marginBottom: "12px",
+          }}>
+            <div style={{ fontSize: "9px", letterSpacing: "2px", color: "rgba(255,255,255,0.3)", marginBottom: "8px", fontFamily: "JetBrains Mono" }}>
+              MARKET PRICE OVER TIME
+            </div>
+            <PriceChart history={priceHistory} />
+          </div>
+          <div className="sim-stats-grid" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+            <div style={{
+              background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.06)",
+              borderRadius: "8px", padding: "14px", display: "flex", justifyContent: "center",
+            }}>
+              <AccuracyGauge accuracy={clampedAccuracy} label="Market Signal Quality" />
+            </div>
+            <div style={{
+              background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.06)",
+              borderRadius: "8px", padding: "14px",
+            }}>
+              <div style={{ fontSize: "9px", letterSpacing: "2px", color: "rgba(255,255,255,0.3)", marginBottom: "12px", fontFamily: "JetBrains Mono" }}>
+                STATS
+              </div>
+              <div style={{ display: "flex", flexDirection: "column", gap: "8px", fontFamily: "JetBrains Mono", fontSize: "12px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between" }}>
+                  <span style={{ color: "rgba(255,255,255,0.4)" }}>Total Bets</span>
+                  <span style={{ fontWeight: 600 }}>{stats.total}</span>
+                </div>
+                <div style={{ display: "flex", justifyContent: "space-between" }}>
+                  <span style={{ color: "rgba(255,255,255,0.4)" }}>Sybil Agents</span>
+                  <span style={{ fontWeight: 600, color: "#FF1744" }}>{stats.sybils}</span>
+                </div>
+                {reputationOn && (
+                  <div style={{ display: "flex", justifyContent: "space-between" }}>
+                    <span style={{ color: "rgba(255,255,255,0.4)" }}>Filtered</span>
+                    <span style={{ fontWeight: 600, color: "#FFD600" }}>{stats.filtered}</span>
+                  </div>
+                )}
+                <div style={{ display: "flex", justifyContent: "space-between" }}>
+                  <span style={{ color: "rgba(255,255,255,0.4)" }}>Volume</span>
+                  <span style={{ fontWeight: 600 }}>${stats.volume.toLocaleString()}</span>
+                </div>
+                <div style={{ display: "flex", justifyContent: "space-between" }}>
+                  <span style={{ color: "rgba(255,255,255,0.4)" }}>Sybil %</span>
+                  <span style={{ fontWeight: 600, color: stats.total > 0 && (stats.sybils / stats.total) > 0.4 ? "#FF1744" : "rgba(255,255,255,0.7)" }}>
+                    {stats.total > 0 ? ((stats.sybils / stats.total) * 100).toFixed(0) : 0}%
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Right: Feed */}
+        <div style={{
+          background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.06)",
+          borderRadius: "8px", padding: "14px",
+        }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "10px" }}>
+            <div style={{ fontSize: "9px", letterSpacing: "2px", color: "rgba(255,255,255,0.3)", fontFamily: "JetBrains Mono" }}>
+              LIVE BET FEED
+            </div>
+            {reputationOn && (
+              <div style={{
+                fontSize: "9px", padding: "2px 8px", borderRadius: "4px",
+                background: "rgba(0,230,118,0.1)", color: "#00E676", fontFamily: "JetBrains Mono",
+              }}>
+                FILTERING ACTIVE
+              </div>
+            )}
+          </div>
+          <BetFeed bets={bets} reputationOn={reputationOn} />
+        </div>
+      </div>
+
+      {/* Bottom insight */}
+      <div style={{
+        marginTop: "16px", padding: "12px 16px",
+        background: reputationOn ? "rgba(0,230,118,0.04)" : "rgba(255,23,68,0.04)",
+        border: `1px solid ${reputationOn ? "rgba(0,230,118,0.1)" : "rgba(255,23,68,0.1)"}`,
+        borderRadius: "8px", fontSize: "12px", color: "rgba(255,255,255,0.6)",
+        lineHeight: "1.6", transition: "all 0.5s ease",
+      }}>
+        <span style={{ fontWeight: 700, color: reputationOn ? "#00E676" : "#FF1744" }}>
+          {reputationOn ? "↑ SIGNAL RECOVERY" : "↓ SIGNAL DEGRADATION"}
+        </span>
+        <span style={{ margin: "0 8px", color: "rgba(255,255,255,0.15)" }}>|</span>
+        {reputationOn
+          ? "Reputation scoring downweights low-trust agents. Sybils with scores below 0.30 are filtered. Market accuracy recovers toward ground truth."
+          : "Without reputation, every agent's bet carries equal weight. Sybil swarms can manipulate market signal, pushing price away from ground truth."}
+      </div>
+
+      {/* Credit */}
+      <div style={{
+        marginTop: "20px", fontSize: "10px", color: "rgba(255,255,255,0.2)",
+        fontFamily: "JetBrains Mono", textAlign: "center", paddingBottom: "20px",
+      }}>
+        Built by Anna Mathew · KYA Research
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+</body>
+</html>
